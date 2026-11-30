@@ -1,9 +1,12 @@
 // UniversalRPC loads RPC URLs from calibrated rankings (twice daily) when available:
-// - https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/opk-rankings.json (curated chain IDs)
-// - https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/rpc-rankings.json (all chains)
-// If those feeds yield at least one chain, the catalog is built from them only (no chainlist merge).
-// When `catalogChainIdHint` is an OPK chain id, only opk-rankings is downloaded (rpc-rankings skipped).
-// Otherwise fetches https://chainlist.org/rpcs.json for HTTPS RPC lists + chain metadata.
+// - full (default): https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/rpc-rankings.json (all chains)
+// - mainChains (optimisation mode, formerly OPK):
+//   https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/opk-rankings.json
+// Standard users should keep the full feed. Main chains is an opt-in space optimisation
+// (smaller download / .rpcdata) for callers who know which chains they need
+// (`rankingFeed: RankingFeed.MAIN_CHAINS` or deprecated `'opk'`). Chains outside that list
+// (or a legacy main-chains-only .rpcdata cache) fall back to the full rankings automatically.
+// If rankings yield no chains, falls back to https://chainlist.org/rpcs.json.
 // WaterfallRpc provides a working provider for a given chainId.
 //
 // Default cache: Node writes `.rpcdata` under cwd. For a browser wallet, pass
@@ -18,19 +21,42 @@ import {
     type RpcBlacklistStorage,
 } from './rpcBlacklist';
 import { LocalStorageRpcStorage, MemoryRpcStorage, type RpcDataStorage } from './rpcCacheStorage';
-import type { ProgressEvent, RPCConfig, RPCData } from './rpcDataTypes';
+import type { ProgressEvent, RPCConfig, RPCData, RpcCatalogRankingFeed } from './rpcDataTypes';
 import { probeWorkingHttpsRpcUrls } from './rpcProbe';
 
+/** Which rankings catalog seeds the RPC cache. Default is always {@link RankingFeed.FULL}. */
+export const RankingFeed = {
+    /** Full/general rpc-rankings (all chains). What standard users should use. */
+    FULL: 'full',
+    /**
+     * Optimisation mode: smaller cut-down chain list for space efficiency
+     * (smaller download / `.rpcdata`). Opt-in only; for callers who know which chains they need.
+     * Chains outside the list fall back to the full rankings.
+     */
+    MAIN_CHAINS: 'mainChains',
+    /**
+     * @deprecated Use {@link RankingFeed.MAIN_CHAINS}. Kept so existing callers that pass `'opk'` keep working.
+     */
+    OPK: 'opk',
+} as const;
+
+export type RankingFeedId = (typeof RankingFeed)[keyof typeof RankingFeed];
+
 export const WATERFALL_DEFAULT_RANKING_FEEDS = {
+    /** Optimisation-mode cut-down rankings (remote file still named `opk-rankings.json`). */
+    mainChains: 'https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/opk-rankings.json',
+    /**
+     * @deprecated Use `mainChains`. Same URL; kept for callers that override `rankingFeeds.opk`.
+     */
     opk: 'https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/opk-rankings.json',
     rpc: 'https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/rpc-rankings.json',
     chainlist: 'https://chainlist.org/rpcs.json',
 } as const;
 
-/** Chains that use the smaller opk-rankings feed when it has data for that chain. */
-const OPK_CHAIN_IDS = new Set([1, 8453, 84532, 421613, 42161, 11155111]);
+/** Chains present in the curated main-chains rankings (prefer that list when both feeds are loaded). */
+const MAIN_CHAIN_IDS = new Set([1, 8453, 84532, 421613, 42161, 11155111]);
 
-export type { ProgressEvent, RPCConfig, RPCData } from './rpcDataTypes';
+export type { ProgressEvent, RPCConfig, RPCData, RpcCatalogRankingFeed } from './rpcDataTypes';
 export type WaterfallRpcOptions = {
     /**
      * When set, used as the RPC catalog cache. Overrides `useWebCache`.
@@ -53,13 +79,20 @@ export type WaterfallRpcOptions = {
     useWebCache?: boolean;
     /**
      * Override URLs for calibrated rankings + chainlist merge. Defaults match
-     * {@link WATERFALL_DEFAULT_RANKING_FEEDS}.
+     * {@link WATERFALL_DEFAULT_RANKING_FEEDS}. Prefer `mainChains` over deprecated `opk`.
      */
     rankingFeeds?: Partial<typeof WATERFALL_DEFAULT_RANKING_FEEDS>;
     /**
-     * Chain you are loading the catalog for. When it is in the OPK set (see `rpc-rankings` / `opk-rankings`
-     * split in this module), only `opk-rankings.json` is fetched; `rpc-rankings.json` is omitted.
-     * Omit for a full multi-chain catalog (e.g. shared cache across many chain ids).
+     * Which rankings feed seeds the catalog. Defaults to {@link RankingFeed.FULL}
+     * (recommended for standard users).
+     * Pass {@link RankingFeed.MAIN_CHAINS} (or deprecated {@link RankingFeed.OPK} / `'opk'`)
+     * for the space-efficiency optimisation (smaller cut-down list / `.rpcdata`).
+     * Chains outside that list fall back to the full rankings.
+     */
+    rankingFeed?: RankingFeedId;
+    /**
+     * @deprecated No longer selects the cut-down rankings feed. Ignored for feed selection.
+     * Kept for type compatibility with older callers.
      */
     catalogChainIdHint?: number;
 };
@@ -127,12 +160,23 @@ export function resolveBlockedRpcStore(options?: WaterfallRpcOptions): BlockedRp
     return store;
 }
 
-/** When the hinted chain uses the OPK feed exclusively, skip downloading the full rpc-rankings file. */
-function shouldFetchFullRpcRankings(catalogChainIdHint?: number): boolean {
-    if (catalogChainIdHint === undefined) {
-        return true;
+/** Normalize feed id: `'opk'` (deprecated) → main-chains mode; default is full. */
+export function resolveRankingFeed(rankingFeed?: RankingFeedId): RpcCatalogRankingFeed {
+    if (rankingFeed === RankingFeed.MAIN_CHAINS || rankingFeed === RankingFeed.OPK) {
+        return 'mainChains';
     }
-    return !OPK_CHAIN_IDS.has(catalogChainIdHint);
+    return 'full';
+}
+
+function resolveMainChainsFeedUrl(feeds: typeof WATERFALL_DEFAULT_RANKING_FEEDS): string {
+    // Prefer explicit mainChains override; fall back to deprecated `opk` override / default.
+    if (feeds.mainChains && feeds.mainChains !== WATERFALL_DEFAULT_RANKING_FEEDS.mainChains) {
+        return feeds.mainChains;
+    }
+    if (feeds.opk && feeds.opk !== WATERFALL_DEFAULT_RANKING_FEEDS.opk) {
+        return feeds.opk;
+    }
+    return feeds.mainChains ?? feeds.opk;
 }
 
 type ProgressCallback = (event: ProgressEvent) => void;
@@ -152,10 +196,7 @@ export async function loadWorkingRpcUrlsForChain(
     chainId: number,
     onProgress?: ProgressCallback
 ): Promise<string[]> {
-    const rpcConfig = rpcManager.getRPC(chainId);
-    if (!rpcConfig) {
-        throw new Error(`No RPC configuration found for chainId ${chainId}`);
-    }
+    const rpcConfig = await rpcManager.ensureChainConfig(chainId);
     let urls = rpcConfig.rpcs.map((r) => r.url);
     if (!rpcConfig.checked) {
         urls = await probeWorkingHttpsRpcUrls(urls, onProgress);
@@ -191,7 +232,8 @@ function defaultProgressDisplay(event: ProgressEvent): void {
 export class UniversalRpc {
     private readonly storage: RpcDataStorage;
     private readonly rankingFeeds: typeof WATERFALL_DEFAULT_RANKING_FEEDS;
-    private readonly fetchFullRpcRankings: boolean;
+    /** Requested feed mode (mainChains may still expand to full on a chain miss). */
+    private catalogFeed: RpcCatalogRankingFeed;
     private readonly updateInterval: number = 7 * 24 * 60 * 60 * 1000; // update every week
     private cachedData: RPCData | null = null;
     private catalogDownloadInFlight: Promise<void> | null = null;
@@ -199,19 +241,24 @@ export class UniversalRpc {
     private constructor(
         storage: RpcDataStorage,
         rankingFeeds: typeof WATERFALL_DEFAULT_RANKING_FEEDS,
-        fetchFullRpcRankings: boolean
+        catalogFeed: RpcCatalogRankingFeed
     ) {
         this.storage = storage;
         this.rankingFeeds = rankingFeeds;
-        this.fetchFullRpcRankings = fetchFullRpcRankings;
+        this.catalogFeed = catalogFeed;
     }
 
     public static async getInstance(options?: WaterfallRpcOptions): Promise<UniversalRpc> {
         const feeds = { ...WATERFALL_DEFAULT_RANKING_FEEDS, ...options?.rankingFeeds };
-        const fetchFull = shouldFetchFullRpcRankings(options?.catalogChainIdHint);
-        const instance = new UniversalRpc(resolveRpcStorage(options), feeds, fetchFull);
+        const catalogFeed = resolveRankingFeed(options?.rankingFeed);
+        const instance = new UniversalRpc(resolveRpcStorage(options), feeds, catalogFeed);
         await instance.init();
         return instance;
+    }
+
+    /** Feed mode currently used for catalog downloads (`full` after a main-chains miss fallback). */
+    public getRankingFeed(): RpcCatalogRankingFeed {
+        return this.catalogFeed;
     }
 
     private persist(data: RPCData): void {
@@ -232,8 +279,8 @@ export class UniversalRpc {
         return out;
     }
 
-    /** opk-rankings.json: `{ generatedAt, chains: [{ chainId, rpcs }] }` */
-    private parseOpkRankingsPayload(data: unknown): Map<number, { url: string }[]> {
+    /** main-chains / opk-rankings.json: `{ generatedAt, chains: [{ chainId, rpcs }] }` */
+    private parseMainChainsRankingsPayload(data: unknown): Map<number, { url: string }[]> {
         const map = new Map<number, { url: string }[]>();
         if (!data || typeof data !== 'object' || !('chains' in data)) return map;
         const chains = (data as { chains: unknown }).chains;
@@ -248,10 +295,10 @@ export class UniversalRpc {
         return map;
     }
 
-    /** rpc-rankings.json: `[{ chainId, rpcs }]` or same `{ chains }` wrapper as opk */
+    /** rpc-rankings.json: `[{ chainId, rpcs }]` or same `{ chains }` wrapper as main-chains */
     private parseRpcRankingsPayload(data: unknown): Map<number, { url: string }[]> {
         if (data && typeof data === 'object' && 'chains' in data) {
-            return this.parseOpkRankingsPayload(data);
+            return this.parseMainChainsRankingsPayload(data);
         }
         const map = new Map<number, { url: string }[]>();
         if (!Array.isArray(data)) return map;
@@ -265,11 +312,11 @@ export class UniversalRpc {
         return map;
     }
 
-    private async fetchOpkRankingsMap(): Promise<Map<number, { url: string }[]>> {
+    private async fetchMainChainsRankingsMap(): Promise<Map<number, { url: string }[]>> {
         try {
-            const response = await fetch(this.rankingFeeds.opk);
+            const response = await fetch(resolveMainChainsFeedUrl(this.rankingFeeds));
             if (!response.ok) return new Map();
-            return this.parseOpkRankingsPayload(await response.json());
+            return this.parseMainChainsRankingsPayload(await response.json());
         } catch {
             return new Map();
         }
@@ -287,12 +334,12 @@ export class UniversalRpc {
 
     private rankedRpcsForChain(
         chainId: number,
-        opkMap: Map<number, { url: string }[]>,
+        mainChainsMap: Map<number, { url: string }[]>,
         fullMap: Map<number, { url: string }[]>
     ): { url: string }[] | null {
-        if (OPK_CHAIN_IDS.has(chainId)) {
-            const opk = opkMap.get(chainId);
-            if (opk && opk.length > 0) return opk;
+        if (MAIN_CHAIN_IDS.has(chainId)) {
+            const main = mainChainsMap.get(chainId);
+            if (main && main.length > 0) return main;
             const fromFull = fullMap.get(chainId);
             if (fromFull && fromFull.length > 0) return fromFull;
             return null;
@@ -303,18 +350,18 @@ export class UniversalRpc {
     }
 
     /**
-     * RPC list for a chain from ranking feeds: calibrated order when applicable, else raw opk/full
+     * RPC list for a chain from ranking feeds: calibrated order when applicable, else raw main/full
      * (mirrors former chainlist merge + addRankingsOnly).
      */
     private rpcsFromRankingsMaps(
         chainId: number,
-        opkMap: Map<number, { url: string }[]>,
+        mainChainsMap: Map<number, { url: string }[]>,
         fullMap: Map<number, { url: string }[]>
     ): { url: string }[] | null {
-        const ranked = this.rankedRpcsForChain(chainId, opkMap, fullMap);
+        const ranked = this.rankedRpcsForChain(chainId, mainChainsMap, fullMap);
         if (ranked && ranked.length > 0) return ranked;
-        const opk = opkMap.get(chainId);
-        if (opk && opk.length > 0) return opk;
+        const main = mainChainsMap.get(chainId);
+        if (main && main.length > 0) return main;
         const fromFull = fullMap.get(chainId);
         if (fromFull && fromFull.length > 0) return fromFull;
         return null;
@@ -331,22 +378,26 @@ export class UniversalRpc {
         };
     }
 
-    public async downloadRpcs(): Promise<void> {
-        const [opkMap, fullMap] = this.fetchFullRpcRankings
-            ? await Promise.all([this.fetchOpkRankingsMap(), this.fetchRpcRankingsMap()])
-            : [await this.fetchOpkRankingsMap(), new Map<number, { url: string }[]>()];
+    public async downloadRpcs(forceFeed?: RpcCatalogRankingFeed): Promise<void> {
+        const feed = forceFeed ?? this.catalogFeed;
+        const fetchFull = feed === 'full';
+
+        const [mainChainsMap, fullMap] = fetchFull
+            ? await Promise.all([this.fetchMainChainsRankingsMap(), this.fetchRpcRankingsMap()])
+            : [await this.fetchMainChainsRankingsMap(), new Map<number, { url: string }[]>()];
 
         const storedData: RPCData = {
             entries: {},
             date: new Date().toISOString(),
+            rankingFeed: feed,
         };
 
         const chainIds = new Set<number>();
-        for (const id of opkMap.keys()) chainIds.add(id);
+        for (const id of mainChainsMap.keys()) chainIds.add(id);
         for (const id of fullMap.keys()) chainIds.add(id);
 
         for (const chainId of chainIds) {
-            const rpcs = this.rpcsFromRankingsMaps(chainId, opkMap, fullMap);
+            const rpcs = this.rpcsFromRankingsMaps(chainId, mainChainsMap, fullMap);
             if (rpcs && rpcs.length > 0) {
                 storedData.entries[chainId] = this.minimalConfig(chainId, rpcs);
             }
@@ -377,6 +428,8 @@ export class UniversalRpc {
                         rpcs: httpsRpcs,
                     };
                 }
+                // Chainlist covers all networks; treat as a full catalog.
+                storedData.rankingFeed = 'full';
             }
         }
 
@@ -384,6 +437,10 @@ export class UniversalRpc {
             const err = new Error('Could not load RPC data from rankings or chainlist');
             console.error(err.message);
             throw err;
+        }
+
+        if (forceFeed) {
+            this.catalogFeed = forceFeed;
         }
 
         try {
@@ -445,6 +502,13 @@ export class UniversalRpc {
     private async init(): Promise<void> {
         if (this.storage.exists()) {
             this.loadRpcs();
+            // A main-chains-only (or unmarked legacy) cache is incomplete for non-main chains.
+            // When the caller wants the full catalog, refresh immediately so the seed is complete.
+            const cachedFeed = this.cachedData?.rankingFeed;
+            if (this.catalogFeed === 'full' && cachedFeed === 'mainChains') {
+                await this.downloadRpcs('full');
+                return;
+            }
             this.scheduleCatalogRefreshIfStale();
         } else {
             await this.downloadRpcs();
@@ -453,6 +517,28 @@ export class UniversalRpc {
 
     public getRPC(chainId: number): RPCConfig | undefined {
         return this.loadRpcs().entries[chainId];
+    }
+
+    /**
+     * Return RPC config for `chainId`, refetching the full rankings when the chain is missing
+     * from a main-chains (or incomplete) catalog instead of throwing.
+     */
+    public async ensureChainConfig(chainId: number): Promise<RPCConfig> {
+        const existing = this.getRPC(chainId);
+        if (existing) {
+            return existing;
+        }
+
+        // Expand cut-down / unmarked caches to the full rankings rather than failing the lookup.
+        if (this.cachedData?.rankingFeed !== 'full') {
+            await this.downloadRpcs('full');
+        }
+
+        const after = this.getRPC(chainId);
+        if (!after) {
+            throw new Error(`No RPC configuration found for chainId ${chainId}`);
+        }
+        return after;
     }
 
     public async updateWorkingProviders(chainId: number, providers: Array<string>): Promise<void> {
@@ -493,7 +579,8 @@ export class WaterfallRpc extends ethers.JsonRpcProvider {
         options?: WaterfallRpcOptions
     ): Promise<WaterfallRpc> {
         const blockedRpcs = resolveBlockedRpcStore(options);
-        const rpcManager = await UniversalRpc.getInstance({ ...options, catalogChainIdHint: chainId });
+        // Do not set catalogChainIdHint — feed selection is explicit via rankingFeed (default: full).
+        const rpcManager = await UniversalRpc.getInstance(options);
         const urls = blockedRpcs.filterBlocked(
             await loadWorkingRpcUrlsForChain(rpcManager, chainId, onProgress)
         );

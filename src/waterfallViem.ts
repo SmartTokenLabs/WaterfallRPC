@@ -44,19 +44,19 @@ function shouldAbortFailover(error: unknown): boolean {
 /**
  * Viem transport using the same ranked RPC list and probe/cache behavior as `WaterfallRpc`,
  * with randomized starting endpoint and delay between failover attempts.
- * Endpoints are merged from chainlist with calibrated rankings at
- * {@link WATERFALL_DEFAULT_RANKING_FEEDS}. For OPK chains (see `catalogChainIdHint` in
- * `WaterfallRpcOptions`), only the opk rankings file is downloaded.
+ * Endpoints come from calibrated rankings at {@link WATERFALL_DEFAULT_RANKING_FEEDS}
+ * (default: full `rpc-rankings` for standard users; opt into `RankingFeed.MAIN_CHAINS`
+ * for the space-efficiency optimisation — a smaller cut-down list; missing chains fall back to full).
  */
 export async function createWaterfallTransport(
     chain: Chain,
     options?: WaterfallViemOptions
 ): Promise<Transport> {
     const blockedRpcs = resolveBlockedRpcStore(options);
+    // Do not set catalogChainIdHint — feed selection is explicit via rankingFeed (default: full).
     const rpcManager = await UniversalRpc.getInstance({
         ...options,
         rankingFeeds: { ...WATERFALL_DEFAULT_RANKING_FEEDS, ...options?.rankingFeeds },
-        catalogChainIdHint: chain.id,
     });
     const urls = blockedRpcs.filterBlocked(
         await loadWorkingRpcUrlsForChain(rpcManager, chain.id, options?.onRpcProbeProgress)
