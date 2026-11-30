@@ -45,7 +45,8 @@ function shouldAbortFailover(error: unknown): boolean {
  * Viem transport using the same ranked RPC list and probe/cache behavior as `WaterfallRpc`,
  * with randomized starting endpoint and delay between failover attempts.
  * Endpoints come from calibrated rankings at {@link WATERFALL_DEFAULT_RANKING_FEEDS}
- * (default: full `rpc-rankings`; opt into `RankingFeed.MAIN_CHAINS` for the smaller curated list).
+ * (default: full `rpc-rankings` for standard users; opt into `RankingFeed.MAIN_CHAINS`
+ * for the space-efficiency optimisation — a smaller cut-down list; missing chains fall back to full).
  */
 export async function createWaterfallTransport(
     chain: Chain,

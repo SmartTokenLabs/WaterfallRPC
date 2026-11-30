@@ -20,7 +20,7 @@ export interface RPCData {
     entries: { [key: number]: RPCConfig };
     date: string;
     /**
-     * Which rankings feed seeded this catalog.
+     * Which rankings feed seeded this catalog (`full`, or main-chains optimisation mode).
      * Used so a main-chains-only `.rpcdata` cache does not poison lookups for other chains.
      * Absent on legacy caches (treated as unknown / possibly incomplete).
      */

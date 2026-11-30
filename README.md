@@ -104,21 +104,26 @@ const block = await client.getBlockNumber();
 
 ## Ranking feeds
 
-By default the library seeds its `.rpcdata` cache from the **full** calibrated rankings (`rpc-rankings.json`), so every standard user gets the general multi-chain catalog. Creating a provider for Ethereum or Base no longer downloads only the smaller curated list.
+**Standard users should keep the default:** the library seeds `.rpcdata` from the **full** calibrated rankings (`rpc-rankings.json`), covering the general multi-chain catalog.
 
-An optional **main chains** feed (the former OPK cut-down list) is available when you explicitly opt in. If a requested chain is missing from that smaller catalog, the library fetches the full rankings instead of throwing.
+### Main chains (optimisation mode)
+
+`RankingFeed.MAIN_CHAINS` is an **opt-in optimisation** for callers who already know exactly which chains they need. It downloads a smaller cut-down chain list, which means a smaller download and a smaller `.rpcdata` cache. It is not selected automatically.
+
+If you request a chain that is not in that cut-down list, the library **falls back to the full rankings** instead of failing.
 
 ```typescript
 import { WaterfallRpc, RankingFeed } from '@smarttokenlabs/waterfall-rpc';
 
-// Default: full rankings (all chains)
+// Default (recommended): full rankings — use this unless you need the optimisation
 const eth = await WaterfallRpc.createProvider(1);
-const polygon = await WaterfallRpc.createProvider(137); // works with the shared full catalog
+const polygon = await WaterfallRpc.createProvider(137); // shared full catalog
 
-// Opt-in: smaller curated "main chains" list only
+// Opt-in optimisation: smaller main-chains list (space-efficient .rpcdata / download)
 const mainOnly = await WaterfallRpc.createProvider(1, undefined, {
   rankingFeed: RankingFeed.MAIN_CHAINS,
 });
+// Chains outside that list still work: the library falls back to the full rankings.
 
 // Deprecated alias — still works when passed explicitly:
 const legacy = await WaterfallRpc.createProvider(1, undefined, {
@@ -128,8 +133,8 @@ const legacy = await WaterfallRpc.createProvider(1, undefined, {
 
 | Option | Meaning |
 | --- | --- |
-| `rankingFeed: RankingFeed.FULL` (default) | Full/general `rpc-rankings` catalog |
-| `rankingFeed: RankingFeed.MAIN_CHAINS` | Curated main-chains list (`opk-rankings.json`) |
+| `rankingFeed: RankingFeed.FULL` (default) | Full/general catalog — what standard users should use |
+| `rankingFeed: RankingFeed.MAIN_CHAINS` | Optimisation mode: cut-down list for space efficiency; missing chains fall back to full |
 | `rankingFeed: RankingFeed.OPK` / `'opk'` | **Deprecated** alias for `MAIN_CHAINS` |
 | `catalogChainIdHint` | **Deprecated** — ignored for feed selection |
 

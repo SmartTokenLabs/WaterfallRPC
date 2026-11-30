@@ -1,10 +1,11 @@
 // UniversalRPC loads RPC URLs from calibrated rankings (twice daily) when available:
-// - mainChains (formerly OPK): https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/opk-rankings.json
-// - full: https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/rpc-rankings.json (all chains)
-// Default is always the full rankings feed. The smaller main-chains feed is opt-in only
-// (`rankingFeed: RankingFeed.MAIN_CHAINS` or deprecated `'opk'`). If a requested chain is
-// missing from a main-chains catalog (or a legacy main-chains-only `.rpcdata` cache), the
-// full rankings are fetched automatically.
+// - full (default): https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/rpc-rankings.json (all chains)
+// - mainChains (optimisation mode, formerly OPK):
+//   https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/opk-rankings.json
+// Standard users should keep the full feed. Main chains is an opt-in space optimisation
+// (smaller download / .rpcdata) for callers who know which chains they need
+// (`rankingFeed: RankingFeed.MAIN_CHAINS` or deprecated `'opk'`). Chains outside that list
+// (or a legacy main-chains-only .rpcdata cache) fall back to the full rankings automatically.
 // If rankings yield no chains, falls back to https://chainlist.org/rpcs.json.
 // WaterfallRpc provides a working provider for a given chainId.
 //
@@ -25,9 +26,13 @@ import { probeWorkingHttpsRpcUrls } from './rpcProbe';
 
 /** Which rankings catalog seeds the RPC cache. Default is always {@link RankingFeed.FULL}. */
 export const RankingFeed = {
-    /** Full/general rpc-rankings (all chains). Default for every standard user. */
+    /** Full/general rpc-rankings (all chains). What standard users should use. */
     FULL: 'full',
-    /** Smaller curated "main chains" rankings. Opt-in only. */
+    /**
+     * Optimisation mode: smaller cut-down chain list for space efficiency
+     * (smaller download / `.rpcdata`). Opt-in only; for callers who know which chains they need.
+     * Chains outside the list fall back to the full rankings.
+     */
     MAIN_CHAINS: 'mainChains',
     /**
      * @deprecated Use {@link RankingFeed.MAIN_CHAINS}. Kept so existing callers that pass `'opk'` keep working.
@@ -38,7 +43,7 @@ export const RankingFeed = {
 export type RankingFeedId = (typeof RankingFeed)[keyof typeof RankingFeed];
 
 export const WATERFALL_DEFAULT_RANKING_FEEDS = {
-    /** Smaller curated rankings (remote file still named `opk-rankings.json`). */
+    /** Optimisation-mode cut-down rankings (remote file still named `opk-rankings.json`). */
     mainChains: 'https://pub-947f58bf7fb442f7a0d0686fcf757d76.r2.dev/opk-rankings.json',
     /**
      * @deprecated Use `mainChains`. Same URL; kept for callers that override `rankingFeeds.opk`.
@@ -78,9 +83,11 @@ export type WaterfallRpcOptions = {
      */
     rankingFeeds?: Partial<typeof WATERFALL_DEFAULT_RANKING_FEEDS>;
     /**
-     * Which rankings feed seeds the catalog. Defaults to {@link RankingFeed.FULL}.
+     * Which rankings feed seeds the catalog. Defaults to {@link RankingFeed.FULL}
+     * (recommended for standard users).
      * Pass {@link RankingFeed.MAIN_CHAINS} (or deprecated {@link RankingFeed.OPK} / `'opk'`)
-     * to opt into the smaller curated list. Missing chains fall back to the full rankings.
+     * for the space-efficiency optimisation (smaller cut-down list / `.rpcdata`).
+     * Chains outside that list fall back to the full rankings.
      */
     rankingFeed?: RankingFeedId;
     /**
