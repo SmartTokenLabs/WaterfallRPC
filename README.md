@@ -8,7 +8,7 @@ A universal RPC provider with waterfall fallback mechanism for Ethereum networks
 
 - Compatibility with EthersJS and Viem
 - Can be used for web based wallets
-- Automatically fetches and caches RPC endpoints from Chainlist
+- Automatically fetches and caches calibrated RPC rankings (full catalog by default) with Chainlist fallback
 - Implements a waterfall fallback mechanism for reliable RPC access
 - Supports all Ethereum networks listed on Chainlist
 - Automatic RPC endpoint health checking
@@ -102,6 +102,39 @@ const client = await createWaterfallPublicClient(mainnet, {
 const block = await client.getBlockNumber();
 ```
 
+## Ranking feeds
+
+By default the library seeds its `.rpcdata` cache from the **full** calibrated rankings (`rpc-rankings.json`), so every standard user gets the general multi-chain catalog. Creating a provider for Ethereum or Base no longer downloads only the smaller curated list.
+
+An optional **main chains** feed (the former OPK cut-down list) is available when you explicitly opt in. If a requested chain is missing from that smaller catalog, the library fetches the full rankings instead of throwing.
+
+```typescript
+import { WaterfallRpc, RankingFeed } from '@smarttokenlabs/waterfall-rpc';
+
+// Default: full rankings (all chains)
+const eth = await WaterfallRpc.createProvider(1);
+const polygon = await WaterfallRpc.createProvider(137); // works with the shared full catalog
+
+// Opt-in: smaller curated "main chains" list only
+const mainOnly = await WaterfallRpc.createProvider(1, undefined, {
+  rankingFeed: RankingFeed.MAIN_CHAINS,
+});
+
+// Deprecated alias — still works when passed explicitly:
+const legacy = await WaterfallRpc.createProvider(1, undefined, {
+  rankingFeed: RankingFeed.OPK, // same as MAIN_CHAINS
+});
+```
+
+| Option | Meaning |
+| --- | --- |
+| `rankingFeed: RankingFeed.FULL` (default) | Full/general `rpc-rankings` catalog |
+| `rankingFeed: RankingFeed.MAIN_CHAINS` | Curated main-chains list (`opk-rankings.json`) |
+| `rankingFeed: RankingFeed.OPK` / `'opk'` | **Deprecated** alias for `MAIN_CHAINS` |
+| `catalogChainIdHint` | **Deprecated** — ignored for feed selection |
+
+URL overrides use `rankingFeeds.mainChains` (prefer this over deprecated `rankingFeeds.opk`).
+
 ## API Documentation
 
 ### WaterfallRpc
@@ -110,11 +143,11 @@ The main class that provides a reliable RPC connection with fallback support.
 
 #### Static Methods
 
-- `createProvider(chainId: number, onProgress?: ProgressCallback): Promise<WaterfallRpc>`
+- `createProvider(chainId: number, onProgress?: ProgressCallback, options?: WaterfallRpcOptions): Promise<WaterfallRpc>`
   - Creates a new provider instance for the specified chain ID
   - Automatically checks and filters working RPC endpoints
   - Shows a progress bar by default
-  - Optional custom progress callback
+  - Optional custom progress callback and options (`rankingFeed`, `storage`, …)
 
 #### Types
 
@@ -127,6 +160,12 @@ interface ProgressEvent {
 }
 
 type ProgressCallback = (event: ProgressEvent) => void;
+
+const RankingFeed = {
+  FULL: 'full',
+  MAIN_CHAINS: 'mainChains',
+  OPK: 'opk', // deprecated
+} as const;
 ```
 
 #### Instance Methods

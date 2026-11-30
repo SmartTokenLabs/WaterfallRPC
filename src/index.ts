@@ -1,8 +1,18 @@
 import { WaterfallRpc } from './waterfallRpc';
 
 export { WaterfallRpc };
-export type { WaterfallRpcOptions, ProgressEvent, RPCConfig, RPCData } from './waterfallRpc';
+export type {
+    WaterfallRpcOptions,
+    ProgressEvent,
+    RPCConfig,
+    RPCData,
+    RankingFeedId,
+    RpcCatalogRankingFeed,
+} from './waterfallRpc';
 export {
+    RankingFeed,
+    WATERFALL_DEFAULT_RANKING_FEEDS,
+    resolveRankingFeed,
     LocalStorageRpcStorage,
     MemoryRpcStorage,
     isBrowserLike,

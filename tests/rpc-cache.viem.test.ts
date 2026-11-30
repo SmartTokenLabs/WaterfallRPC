@@ -3,7 +3,7 @@
  */
 import { defineChain } from 'viem';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRpcStorage } from '../src/waterfallRpc';
+import { MemoryRpcStorage, RankingFeed } from '../src/waterfallRpc';
 import { createWaterfallTransport } from '../src/waterfallViem';
 import { catalogFetchCalls, installCatalogFetchMock, MOCK_CHAIN_ID } from './rpc-cache.fixtures';
 
@@ -53,14 +53,21 @@ describe('catalog cache (viem / createWaterfallTransport)', () => {
     });
 });
 
-const opkMainnetChain = defineChain({
+const ethereumChain = defineChain({
     id: 1,
     name: 'Ethereum',
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: { default: { http: ['https://placeholder.invalid'] } },
 });
 
-describe('createWaterfallTransport: OPK chain skips rpc-rankings', () => {
+const polygonChain = defineChain({
+    id: 137,
+    name: 'Polygon',
+    nativeCurrency: { name: 'MATIC', symbol: 'MATIC', decimals: 18 },
+    rpcUrls: { default: { http: ['https://placeholder.invalid'] } },
+});
+
+describe('createWaterfallTransport: ranking feed defaults to full', () => {
     let fetchMock: ReturnType<typeof vi.spyOn<typeof globalThis, 'fetch'>>;
 
     beforeEach(() => {
@@ -76,14 +83,17 @@ describe('createWaterfallTransport: OPK chain skips rpc-rankings', () => {
                 if (url.includes('opk-rankings')) {
                     return new Response(
                         JSON.stringify({
-                            chains: [{ chainId: 1, rpcs: [{ url: 'https://opk.example/rpc' }] }],
+                            chains: [{ chainId: 1, rpcs: [{ url: 'https://main.example/eth' }] }],
                         }),
                         { status: 200 }
                     );
                 }
                 if (url.includes('rpc-rankings')) {
                     return new Response(
-                        JSON.stringify([{ chainId: 1, rpcs: [{ url: 'https://full.example/rpc' }] }]),
+                        JSON.stringify([
+                            { chainId: 1, rpcs: [{ url: 'https://full.example/eth' }] },
+                            { chainId: 137, rpcs: [{ url: 'https://full.example/polygon' }] },
+                        ]),
                         { status: 200 }
                     );
                 }
@@ -99,11 +109,33 @@ describe('createWaterfallTransport: OPK chain skips rpc-rankings', () => {
         fetchMock.mockRestore();
     });
 
-    it('does not request rpc-rankings when chain.id is in OPK set', async () => {
+    it('fetches rpc-rankings by default even when chain.id is a former OPK chain', async () => {
         const storage = new MemoryRpcStorage();
-        await createWaterfallTransport(opkMainnetChain, { storage });
+        await createWaterfallTransport(ethereumChain, { storage });
+
+        expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('rpc-rankings'))).toBe(true);
+        expect(storage.read()?.rankingFeed).toBe('full');
+        expect(storage.read()?.entries[137]?.rpcs?.[0]?.url).toBe('https://full.example/polygon');
+    });
+
+    it('ethereum then polygon works with shared storage', async () => {
+        const storage = new MemoryRpcStorage();
+        await createWaterfallTransport(ethereumChain, { storage });
+        fetchMock.mockClear();
+
+        await createWaterfallTransport(polygonChain, { storage });
+
+        expect(catalogFetchCalls(fetchMock)).toHaveLength(0);
+    });
+
+    it('main-chains is opt-in only', async () => {
+        const storage = new MemoryRpcStorage();
+        await createWaterfallTransport(ethereumChain, {
+            storage,
+            rankingFeed: RankingFeed.MAIN_CHAINS,
+        });
 
         expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('rpc-rankings'))).toBe(false);
-        expect(storage.read()?.entries[1]?.rpcs?.[0]?.url).toBe('https://opk.example/rpc');
+        expect(storage.read()?.rankingFeed).toBe('mainChains');
     });
 });

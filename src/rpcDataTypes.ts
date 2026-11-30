@@ -13,9 +13,18 @@ export interface RPCConfig {
     }[];
 }
 
+/** Feed that seeded the persisted RPC catalog. */
+export type RpcCatalogRankingFeed = 'full' | 'mainChains';
+
 export interface RPCData {
     entries: { [key: number]: RPCConfig };
     date: string;
+    /**
+     * Which rankings feed seeded this catalog.
+     * Used so a main-chains-only `.rpcdata` cache does not poison lookups for other chains.
+     * Absent on legacy caches (treated as unknown / possibly incomplete).
+     */
+    rankingFeed?: RpcCatalogRankingFeed;
 }
 
 export interface ProgressEvent {
