@@ -125,7 +125,7 @@ function resolveRpcStorage(options?: WaterfallRpcOptions): RpcDataStorage {
         }
     }
     // Default: Node — `.rpcdata` under cwd (not loaded in browser bundles that substitute the stub).
-    // eslint-disable-next-line @typescript-eslint/no-var-requires -- runtime-only `require` for Node; avoids bundling `fs` in browsers
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- runtime-only `require` for Node; avoids bundling `fs` in browsers
     const { FilesystemRpcStorage } = require('./rpcCacheStorageNode') as typeof import('./rpcCacheStorageNode');
     return new FilesystemRpcStorage();
 }
@@ -145,7 +145,7 @@ function resolveBlacklistStorage(options?: WaterfallRpcOptions): RpcBlacklistSto
     if (options?.storage) {
         return new MemoryRpcBlacklistStorage();
     }
-    // eslint-disable-next-line @typescript-eslint/no-var-requires -- runtime-only `require` for Node; avoids bundling `fs` in browsers
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- runtime-only `require` for Node; avoids bundling `fs` in browsers
     const { FilesystemRpcBlacklistStorage } = require('./rpcCacheStorageNode') as typeof import('./rpcCacheStorageNode');
     return new FilesystemRpcBlacklistStorage();
 }
